@@ -1,0 +1,423 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Lantern Drift — Portal (Full)</title>
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial;
+    background: linear-gradient(135deg, #0b1226, #1a2160);
+    color: #fff;
+    overflow: hidden;
+  }
+  .banner { position: fixed; top:0; left:0; right:0; background:#fff3cd; color:#462f00; padding:10px 14px; display:none; z-index:1000; }
+  .screen { position:absolute; inset:0; display:none; align-items:center; justify-content:center; }
+  .screen.active { display:flex; }
+  .card3d {
+    background: rgba(18,28,54,0.96);
+    padding: 28px; width: 340px; border-radius:18px;
+    box-shadow: 0 18px 40px rgba(0,0,0,0.6);
+    transform: perspective(900px) rotateX(8deg); text-align:center;
+    transition: transform 0.25s, box-shadow 0.25s;
+  }
+  .card3d:hover { transform: perspective(900px) rotateX(0deg) scale(1.02); box-shadow: 0 25px 50px rgba(0,0,0,0.7); }
+  .card3d h2 { margin: 0 0 16px; font-size:22px; }
+  .card3d input { width:100%; padding:10px; margin:8px 0; border-radius:10px; border:none; background: rgba(255,255,255,0.08); color:#fff; }
+  .card3d button { margin-top:10px; padding:12px; width:100%; border-radius:10px; border:none; background:#7f9cff; color:#07102a; font-weight:700; cursor:pointer; transition: transform .15s, box-shadow .15s; }
+  .card3d button.secondary { background:transparent; color:#b6c4ff; border:1px solid rgba(182,196,255,0.25); }
+  .small-note { font-size:12px; color:#b6c4ff; margin-top:8px; }
+  #leaderboard-list { text-align:left; padding-left:20px; max-height:260px; overflow:auto; margin:10px 0; }
+  #leaderboard-list li { padding:4px 0; }
+  #leaderboard-list li:nth-child(1) { color: gold; font-weight:700; }
+  #leaderboard-list li:nth-child(2) { color: silver; font-weight:600; }
+  #leaderboard-list li:nth-child(3) { color: #cd7f32; font-weight:600; }
+  #game-screen { background: transparent; }
+  #game { position:absolute; inset:0; width:100vw; height:100vh; display:block; z-index:1; }
+  .overlay-btn { position:absolute; top:18px; left:18px; z-index:2; padding:10px 12px; border-radius:10px; border:none; cursor:pointer; background: rgba(255,128,128,0.95); color:#140e0e; font-weight:700; }
+  .overlay-btn:hover { transform: scale(1.05); }
+  #toasts { position: fixed; right:16px; bottom:16px; display:grid; gap:8px; z-index:1001; }
+  .toast { background: rgba(18,28,54,0.97); border:1px solid rgba(182,196,255,0.25); color:#eaf0ff; padding:10px 12px; border-radius:10px; min-width:220px; box-shadow:0 10px 24px rgba(0,0,0,0.5); }
+  .toast.success { border-color:#53ffb2; } .toast.error { border-color:#ff7a7a; }
+  @media (max-width:500px) { .card3d{ width:92%; padding:22px; } }
+</style>
+</head>
+<body>
+
+<div id="banner" class="banner">⚠️ Storage blocked — session-only mode active.</div>
+
+<!-- LOGIN -->
+<div id="login-screen" class="screen active">
+  <div class="card3d">
+    <h2>Login / Sign Up</h2>
+    <input id="username" placeholder="Username" autocomplete="username" />
+    <input id="password" type="password" placeholder="Password" autocomplete="current-password" />
+    <button id="loginBtn">Log in</button>
+    <button id="signupBtn" class="secondary">Sign up</button>
+    <div class="small-note">Existing users: Log in. New users: Sign up (no duplicates).</div>
+  </div>
+</div>
+
+<!-- DASHBOARD -->
+<div id="dashboard-screen" class="screen">
+  <div class="card3d">
+    <h2 id="welcomeTitle">Welcome!</h2>
+    <button id="playBtn">🎮 Play Game</button>
+    <button id="lbBtn" class="secondary">🏆 View Leaderboard</button>
+    <button id="logoutBtn" class="secondary">🚪 Logout</button>
+  </div>
+</div>
+
+<!-- LEADERBOARD -->
+<div id="leaderboard-screen" class="screen">
+  <div class="card3d">
+    <h2>Leaderboard — Top 10</h2>
+    <ol id="leaderboard-list"></ol>
+    <button id="backFromLB" class="secondary">⬅ Back</button>
+  </div>
+</div>
+
+<!-- GAME -->
+<div id="game-screen" class="screen">
+  <canvas id="game"></canvas>
+  <button class="overlay-btn" id="exitGameBtn">⬅ Exit Game</button>
+</div>
+
+<div id="toasts"></div>
+
+<script>
+/* ---------------- Toast helper ---------------- */
+function toast(msg, type="info", ms=1500){
+  const box=document.createElement("div");
+  box.className="toast " + (type==="success" ? "success" : (type==="error" ? "error" : ""));
+  box.textContent=msg;
+  document.getElementById("toasts").appendChild(box);
+  setTimeout(()=>box.remove(), ms);
+}
+
+/* ---------------- Safe storage shim ---------------- */
+const safeStorage = (() => {
+  let memory = {};
+  let blocked = false;
+  try {
+    const t="__test__"+Math.random();
+    localStorage.setItem(t,"1"); localStorage.removeItem(t);
+  } catch (e) { blocked = true; }
+  if(blocked){
+    document.getElementById("banner").style.display="block";
+    console.warn("localStorage blocked — using session memory only");
+    return {
+      getItem: k => (k in memory ? memory[k] : null),
+      setItem: (k,v) => { memory[k] = String(v); },
+      removeItem: k => { delete memory[k]; }
+    };
+  }
+  return {
+    getItem: k => localStorage.getItem(k),
+    setItem: (k,v) => localStorage.setItem(k,v),
+    removeItem: k => localStorage.removeItem(k)
+  };
+})();
+
+/* ---------------- Users & Leaderboard helpers ---------------- */
+function getUsers(){ return JSON.parse(safeStorage.getItem("users") || "[]"); }
+function saveUsers(users){ safeStorage.setItem("users", JSON.stringify(users)); }
+function findUser(username){ return getUsers().find(u => u.username === username); }
+
+function saveLeaderboardEntry(user, score){
+  try {
+    let arr = JSON.parse(safeStorage.getItem("leaderboard") || "[]");
+    arr.push({ user, score, ts: Date.now() });
+    safeStorage.setItem("leaderboard", JSON.stringify(arr));
+  } catch(e){ console.error("saveLeaderboardEntry failed", e); }
+}
+
+/* ---------------- Screens + Leaderboard UI ---------------- */
+function showScreen(id){
+  document.querySelectorAll(".screen").forEach(s => s.classList.remove("active"));
+  const el=document.getElementById(id);
+  if(!el){ console.error("Missing screen:", id); return; }
+  el.classList.add("active");
+  if(id === "leaderboard-screen") renderLeaderboard();
+  if(id === "game-screen") Game.gameStart(); // ensure game menu visible
+}
+function renderLeaderboard(){
+  let scores = JSON.parse(safeStorage.getItem("leaderboard") || "[]");
+  scores = scores.sort((a,b)=>b.score - a.score).slice(0,10);
+  const ol = document.getElementById("leaderboard-list"); ol.innerHTML = "";
+  if(scores.length === 0){ ol.innerHTML = "<li>No scores yet.</li>"; return; }
+  for(const s of scores){
+    const li = document.createElement("li");
+    const t = s.ts ? ` (${new Date(s.ts).toLocaleString()})` : "";
+    li.textContent = `${s.user}: ${s.score}${t}`;
+    ol.appendChild(li);
+  }
+}
+
+/* ---------------- Auth logic (as requested) ---------------- */
+function login(){
+  const u = document.getElementById("username").value.trim();
+  const p = document.getElementById("password").value.trim();
+  if(!u || !p) { toast("Enter username & password","error"); return; }
+  const ex = findUser(u);
+  if(!ex){ toast("User not found. Please sign up first.","error"); return; }
+  if(ex.password !== p){ toast("Wrong password.","error"); return; }
+  toast("Login successful!","success");
+  safeStorage.setItem("currentUser", u);
+  document.getElementById("welcomeTitle").textContent = `Welcome, ${u}!`;
+  // as requested — go straight to game screen after login success
+  showScreen("game-screen");
+}
+function signup(){
+  const u = document.getElementById("username").value.trim();
+  const p = document.getElementById("password").value.trim();
+  if(!u || !p) { toast("Enter username & password","error"); return; }
+  if(findUser(u)){ toast("User already registered, please log in.","error"); return; }
+  const users = getUsers();
+  users.push({ username: u, password: p });
+  saveUsers(users);
+  toast("Sign up successful! You are now logged in.","success");
+  safeStorage.setItem("currentUser", u);
+  document.getElementById("welcomeTitle").textContent = `Welcome, ${u}!`;
+  showScreen("dashboard-screen");
+}
+function logout(){
+  safeStorage.removeItem("currentUser");
+  showScreen("login-screen");
+  toast("Logged out.");
+}
+
+/* ---------------- Full Lantern Drift Game ---------------- */
+const Game = (() => {
+  const cvs = document.getElementById("game");
+  const ctx = cvs.getContext("2d");
+
+  function fitCanvas(){
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = Math.floor(window.innerWidth * dpr);
+    const h = Math.floor(window.innerHeight * dpr);
+    if(cvs.width !== w || cvs.height !== h){
+      cvs.width = w; cvs.height = h;
+      cvs.style.width = "100vw"; cvs.style.height = "100vh";
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+  }
+  window.addEventListener("resize", fitCanvas);
+
+  const STATE = { MENU:0, PLAY:1, OVER:2, PAUSE:3 };
+  let state = STATE.MENU;
+  const player = { x: 120, y: 300, r: 18, vy: 0 };
+  const gravity = 0.35, flap = -6.5;
+  const obstacles = [], sparks = [];
+  let speed = 3.2, gap = 160, spawnEvery = 1400, lastSpawn = 0;
+  let score = 0, best = Number(safeStorage.getItem('lantern_best') || 0);
+
+  const rand = (a,b) => Math.random()*(b-a)+a;
+  const now = () => performance.now();
+
+  // Input
+  function onPress(){
+    if(!document.getElementById('game-screen').classList.contains('active')) return;
+    if(state === STATE.MENU){ start(); return; }
+    if(state === STATE.OVER){ restart(); return; }
+    if(state === STATE.PAUSE){ togglePause(); return; }
+    player.vy = flap;
+  }
+  window.addEventListener('pointerdown', onPress, { passive:true });
+  window.addEventListener('keydown', e => {
+    if(e.code === 'Space'){ onPress(); e.preventDefault(); }
+    if(e.key === 'p' || e.key === 'P') togglePause();
+    if(e.key === 'r' || e.key === 'R') restart();
+  });
+
+  function togglePause(){ state = (state === STATE.PLAY) ? STATE.PAUSE : STATE.PLAY; }
+  function restart(){ start(); }
+
+  function start(){
+    state = STATE.PLAY; score = 0;
+    player.x = Math.max(80, Math.min(120, window.innerWidth * 0.25));
+    player.y = window.innerHeight * 0.5; player.vy = 0;
+    obstacles.length = 0; sparks.length = 0; lastSpawn = 0;
+    speed = 3.2; gap = 160; spawnEvery = 1400;
+  }
+
+  function gameOver(){
+    state = STATE.OVER;
+    best = Math.max(best, score);
+    safeStorage.setItem('lantern_best', best);
+
+    const user = safeStorage.getItem("currentUser") || "Guest";
+    saveLeaderboardEntry(user, score);
+
+    flash('#ff5f5f');
+  }
+
+  let flashColor = null, flashUntil = 0;
+  function flash(color){ flashColor = color; flashUntil = now() + 160; }
+
+  function drawBackground(t){
+    fitCanvas();
+    const W = window.innerWidth, H = window.innerHeight;
+    const g = ctx.createLinearGradient(0,0,0,H);
+    g.addColorStop(0,'#0b1226'); g.addColorStop(1,'#1a2160');
+    ctx.fillStyle = g; ctx.fillRect(0,0,W,H);
+    ctx.globalAlpha = .5;
+    for(let i=0;i<80;i++){
+      const x = (i*97 % W + (t*0.02 + i*7) % W);
+      const y = (i*53 % H);
+      ctx.fillStyle = '#cbd5ff'; ctx.fillRect(x%W, y, 2, 2);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  function drawLantern(x,y,r){
+    ctx.save();
+    ctx.translate(x,y);
+    ctx.rotate(Math.sin(now()/200 + y*0.01) * 0.05);
+    ctx.translate(-x,-y);
+    const grd = ctx.createRadialGradient(x,y,r*0.2, x,y,r*1.2);
+    grd.addColorStop(0,'#ffdca8'); grd.addColorStop(1,'#ff8a65');
+    ctx.fillStyle = grd; ctx.beginPath(); ctx.arc(x,y,r,0,Math.PI*2); ctx.fill();
+    const glow = ctx.createRadialGradient(x,y,r*0.7, x,y,r*2.4);
+    glow.addColorStop(0,'rgba(255,180,130,0.45)'); glow.addColorStop(1,'rgba(255,180,130,0)');
+    ctx.fillStyle = glow; ctx.beginPath(); ctx.arc(x,y,r*2.2,0,Math.PI*2); ctx.fill();
+    ctx.restore();
+  }
+
+  function drawHUD(){
+    ctx.fillStyle = '#eaf0ff'; ctx.font = '700 24px system-ui';
+    ctx.textAlign = 'left'; ctx.fillText('Score: '+score, 16, 36);
+    ctx.textAlign = 'right'; ctx.fillText('Best: '+best, window.innerWidth - 16, 36);
+  }
+
+  function centeredText(title, sub){
+    const W = window.innerWidth, H = window.innerHeight;
+    ctx.textAlign = 'center'; ctx.fillStyle = '#edf2ff';
+    ctx.font = '800 44px system-ui'; ctx.fillText(title, W/2, H/2 - 20);
+    ctx.font = '500 18px system-ui'; ctx.fillStyle = '#b6c4ff'; ctx.fillText(sub, W/2, H/2 + 18);
+  }
+
+  function floatingTitle(title, sub){
+    const W = window.innerWidth, H = window.innerHeight;
+    const bob = Math.sin(now()/500) * 6;
+    ctx.textAlign = 'center'; ctx.fillStyle = '#edf2ff';
+    ctx.font = '800 48px system-ui'; ctx.fillText(title, W/2, H/2 - 40 + bob);
+    ctx.font = '500 18px system-ui'; ctx.fillStyle = '#b6c4ff'; ctx.fillText(sub, W/2, H/2 + 6 + bob);
+    ctx.font = '600 16px system-ui'; ctx.fillStyle = '#c7d3ff'; ctx.fillText('Best: '+best, W/2, H/2 + 34 + bob);
+  }
+
+  function roundRect(x,y,w,h,r){
+    ctx.beginPath(); ctx.moveTo(x+r,y); ctx.arcTo(x+w,y,x+w,y+h,r); ctx.arcTo(x+w,y+h,x,y+h,r); ctx.arcTo(x,y+h,x,y,r); ctx.arcTo(x,y,x+w,y,r); ctx.closePath();
+  }
+
+  function drawCloudBand(x,gapY,gapH,w=70){
+    ctx.fillStyle = '#9fb4ff22'; roundRect(x,0,w,gapY-gapH/2,16); ctx.fill();
+    roundRect(x,gapY+gapH/2,w,window.innerHeight-(gapY+gapH/2),16); ctx.fill();
+    ctx.fillStyle = '#bcd1ff11';
+    for(let i=0;i<3;i++){ roundRect(x+i*3,0,w,gapY-gapH/2,16); ctx.fill(); roundRect(x+i*3,gapY+gapH/2,w,window.innerHeight-(gapY+gapH/2),16); ctx.fill(); }
+  }
+
+  function circleRectCollide(cx,cy,cr,rx,ry,rw,rh){
+    const testX = Math.max(rx, Math.min(cx, rx+rw));
+    const testY = Math.max(ry, Math.min(cy, ry+rh));
+    const dx = cx - testX, dy = cy - testY;
+    return (dx*dx + dy*dy) <= cr*cr;
+  }
+
+  // game loop
+  let last = now();
+  function loop(t){
+    requestAnimationFrame(loop);
+    const dt = Math.min(40, t - last);
+    last = t;
+
+    drawBackground(t);
+
+    const visible = document.getElementById('game-screen').classList.contains('active');
+    if(!visible && state === STATE.PLAY) state = STATE.PAUSE;
+
+    if(state === STATE.MENU){ drawLantern(player.x, player.y, player.r); floatingTitle('Lantern Drift','Tap or press Space to start'); drawHUD(); return; }
+    if(state === STATE.PAUSE){ drawLantern(player.x, player.y, player.r); renderObstacles(); renderSparks(); drawHUD(); centeredText('Paused','Press P to resume'); return; }
+    if(state === STATE.PLAY) update(dt);
+    renderObstacles(); renderSparks(); drawLantern(player.x, player.y, player.r); drawHUD();
+    if(state === STATE.OVER) centeredText('Game Over','Tap / R to restart');
+    if(flashColor && now() < flashUntil){ ctx.fillStyle = flashColor + '22'; ctx.fillRect(0,0,window.innerWidth,window.innerHeight); }
+  }
+  requestAnimationFrame(loop);
+
+  function update(dt){
+    player.vy += gravity; player.y += player.vy;
+    const H = window.innerHeight;
+    if(player.y - player.r < 0){ player.y = player.r; player.vy = 0; }
+    if(player.y + player.r > H){ player.y = H - player.r; gameOver(); }
+    lastSpawn += dt;
+    if(lastSpawn >= spawnEvery){
+      lastSpawn = 0;
+      const gapY = rand(140, H - 140);
+      obstacles.push({ x: window.innerWidth + 40, gapY, passed:false });
+      const nSparks = Math.max(1, Math.floor(rand(1,3)));
+      for(let i=0;i<nSparks;i++) sparks.push({ x: window.innerWidth + 40 + i*26, y: gapY + rand(-gap/3, gap/3), r:4, taken:false });
+      if(gap > 110) gap -= 1.5;
+      if(spawnEvery > 980) spawnEvery -= 6;
+      if(speed < 5.2) speed += 0.02;
+    }
+
+    for(let i=obstacles.length-1;i>=0;i--){
+      const o = obstacles[i]; o.x -= speed;
+      const bandW = 70;
+      if(circleRectCollide(player.x,player.y,player.r,o.x,0,bandW,o.gapY-gap/2) ||
+         circleRectCollide(player.x,player.y,player.r,o.x,o.gapY+gap/2,bandW,window.innerHeight-(o.gapY+gap/2))){ gameOver(); }
+      if(!o.passed && o.x + bandW < player.x){ o.passed = true; score++; }
+      if(o.x + bandW < -100) obstacles.splice(i,1);
+    }
+
+    for(let i=sparks.length-1;i>=0;i--){
+      const s = sparks[i]; s.x -= speed;
+      const dx = player.x - s.x, dy = player.y - s.y;
+      if(!s.taken && (dx*dx + dy*dy) < (player.r + s.r)*(player.r + s.r)){ s.taken = true; score += 2; flash('#81ffd1'); }
+      if(s.x < -50 || s.taken) sparks.splice(i,1);
+    }
+  }
+
+  function renderObstacles(){ for(const o of obstacles) drawCloudBand(o.x, o.gapY, gap); }
+  function renderSparks(){ for(const s of sparks){ const g = ctx.createRadialGradient(s.x,s.y,0,s.x,s.y,12); g.addColorStop(0,'#aaffee'); g.addColorStop(1,'rgba(170,255,238,0)'); ctx.fillStyle=g; ctx.beginPath(); ctx.arc(s.x,s.y,10,0,Math.PI*2); ctx.fill(); ctx.fillStyle='#e7fff9'; ctx.beginPath(); ctx.arc(s.x,s.y,s.r,0,Math.PI*2); ctx.fill(); } }
+
+  // external helpers
+  function gameStart(){
+    // show menu state & ensure canvas sized
+    state = STATE.MENU;
+    last = now();
+    fitCanvas();
+  }
+  function gamePause(){ if(state === STATE.PLAY) state = STATE.PAUSE; }
+
+  // expose only necessary methods
+  return { gameStart, gamePause, fitCanvas };
+})();
+
+/* ---------------- Binding + UI init ---------------- */
+document.getElementById("loginBtn").addEventListener("click", login);
+document.getElementById("signupBtn").addEventListener("click", signup);
+document.getElementById("password").addEventListener("keydown", (e)=>{ if(e.key === "Enter") login(); });
+
+document.getElementById("logoutBtn").addEventListener("click", logout);
+document.getElementById("playBtn").addEventListener("click", ()=> { showScreen("game-screen"); Game.gameStart(); });
+document.getElementById("lbBtn").addEventListener("click", ()=> showScreen("leaderboard-screen"));
+document.getElementById("backFromLB").addEventListener("click", ()=> showScreen("dashboard-screen"));
+document.getElementById("exitGameBtn").addEventListener("click", ()=> showScreen("dashboard-screen"));
+
+/* Restore session */
+const cur = safeStorage.getItem("currentUser");
+if(cur){ document.getElementById("welcomeTitle").textContent = `Welcome, ${cur}!`; showScreen("dashboard-screen"); }
+else { showScreen("login-screen"); }
+
+/* Pause on tab hide */
+document.addEventListener("visibilitychange", ()=> { if(document.hidden) Game.gamePause(); });
+
+</script>
+</body>
+</html>
